@@ -10,7 +10,7 @@ It uses your theme's accent color and changes with it.
 
 | Click  | What it does                                                |
 |--------|-------------------------------------------------------------|
-| Left   | Opens the full year, with totals, breakdown and streaks     |
+| Left   | Opens the full year, with totals, breakdown, streaks, and per-day repos |
 | Middle | Refreshes now (or use the refresh button inside the card)   |
 | Right  | Opens your GitHub profile (or click any day in the card)    |
 
@@ -60,10 +60,12 @@ omarchy-shell martcm.commit-graph refresh
   haven't contributed yet today, today's square gets a subtle accent outline and
   the tooltip reminds you.
 - **What it sends:** one request to GitHub's API at each refresh, made by `gh`
-  with your own sign-in. The plugin never sees your token and contacts nothing
-  else. Remove it from the bar and the requests stop.
+  with your own sign-in, plus one on-demand request when you hover an active day
+  in the card (cached in memory only). The plugin never sees your token and
+  contacts nothing else. Remove it from the bar and the requests stop.
 - **What it saves:** the last graph, in `~/.cache/martcm.commit-graph/`, in a
-  folder only you can open. When GitHub can't be reached, the strip shows that
+  folder only you can open. Per-day repository details stay in memory and are
+  never written to disk. When GitHub can't be reached, the strip shows the saved
   graph dimmed, and its tooltip says what's wrong.
 
 ## Development
