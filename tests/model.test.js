@@ -8,7 +8,7 @@ const Model = require("../Model.js")
 const NOW = Date.UTC(2026, 11, 29, 12)
 const LEVELS = ["NONE", "FIRST_QUARTILE", "SECOND_QUARTILE", "THIRD_QUARTILE", "FOURTH_QUARTILE"]
 
-function response(days, login = "octocat", breakdown = null) {
+function response(days, login = "octocat", breakdown = null, viewerId = "MDQ6VXNlcjE=") {
   const collection = {
     ...(breakdown || {}),
     contributionCalendar: {
@@ -17,7 +17,7 @@ function response(days, login = "octocat", breakdown = null) {
       })) }]
     }
   }
-  return JSON.stringify({ data: { viewer: { login, contributionsCollection: collection } } })
+  return JSON.stringify({ data: { viewer: { id: viewerId, login, contributionsCollection: collection } } })
 }
 
 const snapshotOf = (days, breakdown = null) => Model.parseResponse(response(days, "octocat", breakdown), NOW)
@@ -32,7 +32,7 @@ test("reads GitHub's answer", () => {
     restrictedContributionsCount: 100
   })
   assert.deepEqual(snapshot, {
-    login: "octocat", total: 241, fetchedAt: NOW,
+    login: "octocat", viewerId: "MDQ6VXNlcjE=", total: 241, fetchedAt: NOW,
     days: [{ date: "2026-12-28", count: 193, level: 4 }, { date: "2026-12-29", count: 48, level: 3 }],
     breakdown: { commits: 120, pullRequests: 12, reviews: 5, issues: 4, repositories: 0, restricted: 100 }
   })
@@ -128,6 +128,81 @@ test("flags a streak at risk only when an active streak has nothing today", () =
   assert.equal(Model.isStreakAtRisk({ current: 1, longest: 5 }, 0), false)
   assert.equal(Model.isStreakAtRisk({ current: 0, longest: 5 }, 0), false)
   assert.equal(Model.isStreakAtRisk(null, 0), false)
+})
+
+test("parses public and private per-day repos without double counting", () => {
+  const raw = JSON.stringify({
+    data: {
+      viewer: {
+        contributionsCollection: {
+          restrictedContributionsCount: 12,
+          commitContributionsByRepository: [
+            { repository: { nameWithOwner: "octocat/public-app" }, contributions: { totalCount: 5 } }
+          ],
+          pullRequestContributionsByRepository: [
+            { repository: { nameWithOwner: "org/shared-lib" }, contributions: { totalCount: 2 } }
+          ],
+          pullRequestReviewContributionsByRepository: [
+            { repository: { nameWithOwner: "org/shared-lib" }, contributions: { totalCount: 1 } }
+          ],
+          issueContributionsByRepository: [],
+          repositoryContributions: {
+            nodes: [{ repository: { nameWithOwner: "octocat/public-app" } }]
+          }
+        },
+        repositories: {
+          nodes: [
+            { nameWithOwner: "octocat/public-app", defaultBranchRef: { target: { history: { totalCount: 5 } } } },
+            { nameWithOwner: "octocat/secret-api", defaultBranchRef: { target: { history: { totalCount: 9 } } } },
+            { nameWithOwner: "<img src=x>/bad", defaultBranchRef: { target: { history: { totalCount: 4 } } } }
+          ]
+        }
+      },
+      search: {
+        nodes: [
+          { __typename: "PullRequest", repository: { nameWithOwner: "octocat/secret-api" } },
+          { __typename: "Issue", repository: { nameWithOwner: "octocat/secret-notes" } }
+        ]
+      }
+    }
+  })
+
+  const details = Model.parseDayDetails(raw, "octocat")
+  assert.deepEqual(details, {
+    repos: [
+      {
+        name: "octocat/secret-api", displayName: "secret-api",
+        commits: 9, pullRequests: 1, reviews: 0, issues: 0, created: false, total: 10
+      },
+      {
+        name: "octocat/public-app", displayName: "public-app",
+        commits: 5, pullRequests: 0, reviews: 0, issues: 0, created: true, total: 6
+      },
+      {
+        name: "org/shared-lib", displayName: "org/shared-lib",
+        commits: 0, pullRequests: 2, reviews: 1, issues: 0, created: false, total: 3
+      },
+      {
+        name: "octocat/secret-notes", displayName: "secret-notes",
+        commits: 0, pullRequests: 0, reviews: 0, issues: 1, created: false, total: 1
+      }
+    ],
+    otherPrivate: 1
+  })
+  assert.deepEqual(Model.repoActivityEntries(details.repos[1]), [
+    { key: "breakdown.commits", count: 5 },
+    { key: "day.created", count: 0 }
+  ])
+})
+
+test("rejects malformed day details and invalid day ranges", () => {
+  assert.equal(Model.parseDayDetails("", "octocat"), null)
+  assert.equal(Model.parseDayDetails('{"data":{"viewer":{"contributionsCollection":{"restrictedContributionsCount":"<b>1</b>"}}}}', "octocat"), null)
+  assert.equal(Model.dayRange("not-a-date"), null)
+  assert.equal(Model.dayRange("2026-02-30"), null)
+  const range = Model.dayRange("2026-12-29")
+  assert.ok(range.from.startsWith("2026-12-29T00:00:00"))
+  assert.ok(range.to.startsWith("2026-12-29T23:59:59"))
 })
 
 test("recent days end today, with gaps filled in", () => {

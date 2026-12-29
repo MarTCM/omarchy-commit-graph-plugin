@@ -71,9 +71,40 @@ function queryRange(now) {
   }
 }
 
+function dayRange(key) {
+  if (isNaN(dayNumber(key))) return null
+  var parts = String(key).split("-")
+  var year = Number(parts[0])
+  var month = Number(parts[1]) - 1
+  var day = Number(parts[2])
+  return {
+    from: withOffset(new Date(year, month, day, 0, 0, 0)),
+    to: withOffset(new Date(year, month, day, 23, 59, 59))
+  }
+}
+
 function cleanLogin(value) {
   var login = String(value || "")
   return /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(login) ? login : ""
+}
+
+function cleanViewerId(value) {
+  var id = String(value || "")
+  return /^[A-Za-z0-9_=+-]{1,128}$/.test(id) ? id : ""
+}
+
+function cleanRepoName(value) {
+  var name = String(value || "")
+  return /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(name) ? name : ""
+}
+
+function shortRepoName(nameWithOwner, login) {
+  var safeName = cleanRepoName(nameWithOwner)
+  if (!safeName) return ""
+  var safeLogin = cleanLogin(login)
+  if (safeLogin && safeName.slice(0, safeLogin.length + 1).toLowerCase() === (safeLogin + "/").toLowerCase())
+    return safeName.slice(safeLogin.length + 1)
+  return safeName
 }
 
 function profileUrl(login, dateKey) {
@@ -139,7 +170,7 @@ function cleanDay(date, count, level) {
 
 // One entry a day in order, whatever order they came in. Null when there is
 // nothing usable, so a broken answer never replaces a good graph.
-function buildSnapshot(login, days, fetchedAt, breakdown) {
+function buildSnapshot(login, days, fetchedAt, breakdown, viewerId) {
   if (days.length === 0 || days.length > MAX_DAYS) return null
   var sorted = days.slice().sort(function(a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0 })
   var unique = []
@@ -149,7 +180,14 @@ function buildSnapshot(login, days, fetchedAt, breakdown) {
     unique.push(sorted[i])
     total += sorted[i].count
   }
-  return { login: cleanLogin(login), days: unique, total: total, fetchedAt: fetchedAt, breakdown: breakdown || null }
+  return {
+    login: cleanLogin(login),
+    viewerId: cleanViewerId(viewerId),
+    days: unique,
+    total: total,
+    fetchedAt: fetchedAt,
+    breakdown: breakdown || null
+  }
 }
 
 function parseJson(raw) {
@@ -184,7 +222,7 @@ function parseResponse(raw, nowMs) {
       days.push(day)
     }
   }
-  return buildSnapshot(viewer.login, days, nowMs, breakdown)
+  return buildSnapshot(viewer.login, days, nowMs, breakdown, viewer.id)
 }
 
 // The saved graph is a file anyone could have edited, so it is checked like
@@ -205,7 +243,7 @@ function parseCache(raw, nowMs) {
   var fetchedAt = Number(parsed.fetchedAt)
   // A time in the future would hold off every refresh until it came round.
   if (!isFinite(fetchedAt) || fetchedAt < 0 || fetchedAt > nowMs) fetchedAt = 0
-  return buildSnapshot(parsed.login, days, fetchedAt, breakdown)
+  return buildSnapshot(parsed.login, days, fetchedAt, breakdown, parsed.viewerId)
 }
 
 function serializeCache(snapshot) {
@@ -215,8 +253,143 @@ function serializeCache(snapshot) {
     fetchedAt: snapshot.fetchedAt,
     days: snapshot.days
   }
+  if (snapshot.viewerId) payload.viewerId = snapshot.viewerId
   if (snapshot.breakdown) payload.breakdown = snapshot.breakdown
   return JSON.stringify(payload) + "\n"
+}
+
+function parseDayDetails(raw, login) {
+  var parsed = parseJson(raw)
+  var viewer = parsed && parsed.data ? parsed.data.viewer : null
+  var collection = viewer ? viewer.contributionsCollection : null
+  if (!collection || typeof collection !== "object") return null
+
+  var restricted = collection.restrictedContributionsCount === undefined
+    ? 0 : cleanNonNegativeInt(collection.restrictedContributionsCount)
+  if (isNaN(restricted)) return null
+
+  var safeLogin = cleanLogin(login)
+  var byRepo = {}
+
+  function ensureRepo(rawName) {
+    var safeName = cleanRepoName(rawName)
+    if (!safeName) return null
+    var key = safeName.toLowerCase()
+    if (!byRepo[key]) {
+      byRepo[key] = {
+        name: safeName,
+        displayName: shortRepoName(safeName, safeLogin),
+        commits: 0,
+        pullRequests: 0,
+        reviews: 0,
+        issues: 0,
+        created: false,
+        _pubCommits: false,
+        _pubPRs: false,
+        _pubIssues: false
+      }
+    }
+    return byRepo[key]
+  }
+
+  function addRepoGroups(groups, field, flag) {
+    if (!Array.isArray(groups)) return
+    var limit = Math.min(groups.length, 30)
+    for (var i = 0; i < limit; i++) {
+      var group = groups[i]
+      if (!group || !group.repository || !group.contributions) continue
+      var count = cleanNonNegativeInt(group.contributions.totalCount)
+      if (isNaN(count) || count <= 0) continue
+      var repo = ensureRepo(group.repository.nameWithOwner)
+      if (!repo) continue
+      repo[field] += count
+      if (flag) repo[flag] = true
+    }
+  }
+
+  addRepoGroups(collection.commitContributionsByRepository, "commits", "_pubCommits")
+  addRepoGroups(collection.pullRequestContributionsByRepository, "pullRequests", "_pubPRs")
+  addRepoGroups(collection.pullRequestReviewContributionsByRepository, "reviews", "")
+  addRepoGroups(collection.issueContributionsByRepository, "issues", "_pubIssues")
+
+  var createdNodes = collection.repositoryContributions && Array.isArray(collection.repositoryContributions.nodes)
+    ? collection.repositoryContributions.nodes : []
+  for (var c = 0; c < Math.min(createdNodes.length, 30); c++) {
+    var createdRepo = createdNodes[c] && createdNodes[c].repository
+      ? ensureRepo(createdNodes[c].repository.nameWithOwner) : null
+    if (createdRepo) createdRepo.created = true
+  }
+
+  var matchedPrivate = 0
+  if (restricted > 0) {
+    var privNodes = viewer.repositories && Array.isArray(viewer.repositories.nodes)
+      ? viewer.repositories.nodes : []
+    for (var p = 0; p < Math.min(privNodes.length, 50); p++) {
+      var node = privNodes[p]
+      var history = node && node.defaultBranchRef && node.defaultBranchRef.target
+        ? node.defaultBranchRef.target.history : null
+      if (!history) continue
+      var privCount = cleanNonNegativeInt(history.totalCount)
+      if (isNaN(privCount) || privCount <= 0) continue
+      var privRepo = ensureRepo(node.nameWithOwner)
+      if (!privRepo || privRepo._pubCommits) continue
+      privRepo.commits += privCount
+      matchedPrivate += privCount
+    }
+
+    var searchNodes = parsed.data && parsed.data.search && Array.isArray(parsed.data.search.nodes)
+      ? parsed.data.search.nodes : []
+    for (var s = 0; s < Math.min(searchNodes.length, 30); s++) {
+      var item = searchNodes[s]
+      if (!item || !item.repository) continue
+      var searchRepo = ensureRepo(item.repository.nameWithOwner)
+      if (!searchRepo) continue
+      if (item.__typename === "PullRequest" && !searchRepo._pubPRs) {
+        searchRepo.pullRequests += 1
+        matchedPrivate += 1
+      } else if (item.__typename === "Issue" && !searchRepo._pubIssues) {
+        searchRepo.issues += 1
+        matchedPrivate += 1
+      }
+    }
+  }
+
+  var repos = []
+  for (var key in byRepo) {
+    var r = byRepo[key]
+    var total = r.commits + r.pullRequests + r.reviews + r.issues + (r.created ? 1 : 0)
+    if (total <= 0) continue
+    repos.push({
+      name: r.name,
+      displayName: r.displayName,
+      commits: r.commits,
+      pullRequests: r.pullRequests,
+      reviews: r.reviews,
+      issues: r.issues,
+      created: r.created,
+      total: total
+    })
+  }
+  repos.sort(function(a, b) {
+    if (b.total !== a.total) return b.total - a.total
+    return a.displayName < b.displayName ? -1 : a.displayName > b.displayName ? 1 : 0
+  })
+
+  return {
+    repos: repos,
+    otherPrivate: Math.max(0, restricted - matchedPrivate)
+  }
+}
+
+function repoActivityEntries(repo) {
+  if (!repo) return []
+  var entries = []
+  if (repo.commits > 0) entries.push({ key: "breakdown.commits", count: repo.commits })
+  if (repo.pullRequests > 0) entries.push({ key: "breakdown.pullRequests", count: repo.pullRequests })
+  if (repo.reviews > 0) entries.push({ key: "breakdown.reviews", count: repo.reviews })
+  if (repo.issues > 0) entries.push({ key: "breakdown.issues", count: repo.issues })
+  if (repo.created) entries.push({ key: "day.created", count: 0 })
+  return entries
 }
 
 function daysByNumber(snapshot) {
@@ -348,10 +521,11 @@ function boundedInteger(value, fallback, minimum, maximum) {
 if (typeof module !== "undefined") {
   module.exports = {
     dateKey: dateKey, dayNumber: dayNumber, keyForDayNumber: keyForDayNumber, weekday: weekday,
-    localDate: localDate, queryRange: queryRange, profileUrl: profileUrl, parseResponse: parseResponse,
-    parseCache: parseCache, serializeCache: serializeCache, recentDays: recentDays, yearGrid: yearGrid,
-    monthLabels: monthLabels, streaks: streaks, bestCount: bestCount, isStreakAtRisk: isStreakAtRisk,
-    breakdownEntries: breakdownEntries, failureReason: failureReason, retryDelay: retryDelay,
-    isDue: isDue, boundedInteger: boundedInteger
+    localDate: localDate, queryRange: queryRange, dayRange: dayRange, profileUrl: profileUrl,
+    shortRepoName: shortRepoName, parseResponse: parseResponse, parseCache: parseCache,
+    serializeCache: serializeCache, parseDayDetails: parseDayDetails, repoActivityEntries: repoActivityEntries,
+    recentDays: recentDays, yearGrid: yearGrid, monthLabels: monthLabels, streaks: streaks,
+    bestCount: bestCount, isStreakAtRisk: isStreakAtRisk, breakdownEntries: breakdownEntries,
+    failureReason: failureReason, retryDelay: retryDelay, isDue: isDue, boundedInteger: boundedInteger
   }
 }
