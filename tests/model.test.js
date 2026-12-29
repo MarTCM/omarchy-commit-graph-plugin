@@ -195,6 +195,76 @@ test("parses public and private per-day repos without double counting", () => {
   ])
 })
 
+test("attributes private repo creation only when owned by viewer and inside the day range", () => {
+  const raw = JSON.stringify({
+    data: {
+      viewer: {
+        contributionsCollection: {
+          restrictedContributionsCount: 5,
+          commitContributionsByRepository: [],
+          pullRequestContributionsByRepository: [],
+          pullRequestReviewContributionsByRepository: [],
+          issueContributionsByRepository: [],
+          repositoryContributions: { nodes: [] }
+        },
+        repositories: {
+          nodes: [
+            {
+              nameWithOwner: "octocat/new-private",
+              createdAt: "2026-12-29T10:30:00Z",
+              defaultBranchRef: { target: { history: { totalCount: 2 } } }
+            },
+            {
+              nameWithOwner: "octocat/empty-private",
+              createdAt: "2026-12-29T15:00:00Z",
+              defaultBranchRef: null
+            },
+            {
+              nameWithOwner: "octocat/old-private",
+              createdAt: "2026-12-28T10:00:00Z",
+              defaultBranchRef: null
+            },
+            {
+              nameWithOwner: "acme/team-private",
+              createdAt: "2026-12-29T11:00:00Z",
+              defaultBranchRef: null
+            }
+          ]
+        }
+      },
+      search: { nodes: [] }
+    }
+  })
+
+  const range = { from: "2026-12-29T00:00:00+00:00", to: "2026-12-29T23:59:59+00:00" }
+  const withRange = Model.parseDayDetails(raw, "octocat", range)
+  assert.deepEqual(withRange, {
+    repos: [
+      {
+        name: "octocat/new-private", displayName: "new-private",
+        commits: 2, pullRequests: 0, reviews: 0, issues: 0, created: true, total: 3
+      },
+      {
+        name: "octocat/empty-private", displayName: "empty-private",
+        commits: 0, pullRequests: 0, reviews: 0, issues: 0, created: true, total: 1
+      }
+    ],
+    otherPrivate: 1
+  })
+
+  // Without a range, existing callers still work and skip createdAt matching.
+  const withoutRange = Model.parseDayDetails(raw, "octocat")
+  assert.deepEqual(withoutRange, {
+    repos: [
+      {
+        name: "octocat/new-private", displayName: "new-private",
+        commits: 2, pullRequests: 0, reviews: 0, issues: 0, created: false, total: 2
+      }
+    ],
+    otherPrivate: 3
+  })
+})
+
 test("rejects malformed day details and invalid day ranges", () => {
   assert.equal(Model.parseDayDetails("", "octocat"), null)
   assert.equal(Model.parseDayDetails('{"data":{"viewer":{"contributionsCollection":{"restrictedContributionsCount":"<b>1</b>"}}}}', "octocat"), null)

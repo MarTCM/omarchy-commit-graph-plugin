@@ -61,8 +61,8 @@ Item {
 
   readonly property string fullDayQuery: "query($from: DateTime!, $to: DateTime!, $since: GitTimestamp!, $until: GitTimestamp!, $vid: ID!, $sq: String!) {"
     + " viewer { " + dayCollectionFields
-    + " repositories(first: 25, privacy: PRIVATE, orderBy: {field: PUSHED_AT, direction: DESC}, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]) {"
-    + " nodes { nameWithOwner defaultBranchRef { target { ... on Commit { history(since: $since, until: $until, author: { id: $vid }) { totalCount } } } } } } }"
+    + " repositories(first: 50, privacy: PRIVATE, orderBy: {field: PUSHED_AT, direction: DESC}, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]) {"
+    + " nodes { nameWithOwner createdAt defaultBranchRef { target { ... on Commit { history(since: $since, until: $until, author: { id: $vid }) { totalCount } } } } } } }"
     + " search(query: $sq, type: ISSUE, first: 20) { nodes { __typename"
     + " ... on PullRequest { repository { nameWithOwner } }"
     + " ... on Issue { repository { nameWithOwner } } } } }"

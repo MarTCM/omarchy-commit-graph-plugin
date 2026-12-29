@@ -258,7 +258,7 @@ function serializeCache(snapshot) {
   return JSON.stringify(payload) + "\n"
 }
 
-function parseDayDetails(raw, login) {
+function parseDayDetails(raw, login, range) {
   var parsed = parseJson(raw)
   var viewer = parsed && parsed.data ? parsed.data.viewer : null
   var collection = viewer ? viewer.contributionsCollection : null
@@ -320,21 +320,41 @@ function parseDayDetails(raw, login) {
     if (createdRepo) createdRepo.created = true
   }
 
+  var fromMs = range && typeof range.from === "string" ? Date.parse(range.from) : NaN
+  var toMs = range && typeof range.to === "string" ? Date.parse(range.to) : NaN
+  var ownerPrefix = safeLogin !== "" ? (safeLogin + "/").toLowerCase() : ""
+
   var matchedPrivate = 0
   if (restricted > 0) {
     var privNodes = viewer.repositories && Array.isArray(viewer.repositories.nodes)
       ? viewer.repositories.nodes : []
     for (var p = 0; p < Math.min(privNodes.length, 50); p++) {
       var node = privNodes[p]
-      var history = node && node.defaultBranchRef && node.defaultBranchRef.target
+      if (!node) continue
+      var safeNodeName = cleanRepoName(node.nameWithOwner)
+      if (!safeNodeName) continue
+
+      var history = node.defaultBranchRef && node.defaultBranchRef.target
         ? node.defaultBranchRef.target.history : null
-      if (!history) continue
-      var privCount = cleanNonNegativeInt(history.totalCount)
-      if (isNaN(privCount) || privCount <= 0) continue
-      var privRepo = ensureRepo(node.nameWithOwner)
-      if (!privRepo || privRepo._pubCommits) continue
-      privRepo.commits += privCount
-      matchedPrivate += privCount
+      var privCount = history ? cleanNonNegativeInt(history.totalCount) : 0
+      if (!isNaN(privCount) && privCount > 0) {
+        var privRepo = ensureRepo(safeNodeName)
+        if (privRepo && !privRepo._pubCommits) {
+          privRepo.commits += privCount
+          matchedPrivate += privCount
+        }
+      }
+
+      var createdMs = typeof node.createdAt === "string" ? Date.parse(node.createdAt) : NaN
+      if (ownerPrefix !== "" && safeNodeName.slice(0, ownerPrefix.length).toLowerCase() === ownerPrefix
+          && isFinite(fromMs) && isFinite(toMs) && fromMs <= toMs && isFinite(createdMs)
+          && createdMs >= fromMs && createdMs < toMs + 1000) {
+        var createdPrivRepo = ensureRepo(safeNodeName)
+        if (createdPrivRepo && !createdPrivRepo.created) {
+          createdPrivRepo.created = true
+          matchedPrivate += 1
+        }
+      }
     }
 
     var searchNodes = parsed.data && parsed.data.search && Array.isArray(parsed.data.search.nodes)
