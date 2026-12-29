@@ -23,6 +23,9 @@ BarWidget {
   property string error: service ? service.error : ""
   property bool loading: service ? service.loading : false
   property string todayKey: service ? service.todayKey : Model.dateKey(new Date())
+  property var dayDetailsCache: service ? service.dayDetailsCache : ({})
+  property string loadingDayKey: service ? service.loadingDayKey : ""
+  property string dayErrorKey: service ? service.dayErrorKey : ""
 
   // ---- Settings, from this widget's entry in shell.json.
   readonly property int dayCount: Model.boundedInteger(setting("days", 14), 14, 3, 30)
@@ -58,6 +61,14 @@ BarWidget {
 
   function refresh() {
     if (service) service.refresh()
+  }
+
+  function requestDayDetails(dateKey) {
+    if (service) service.fetchDayDetails(dateKey)
+  }
+
+  function cancelDayDetails() {
+    if (service) service.cancelDayFetch()
   }
 
   function openProfile(dateKey) {
