@@ -172,10 +172,10 @@ Item {
     onExited: function(exitCode) {
       var next = exitCode === 0 ? Model.parseResponse(fetchOut.text, Date.now()) : null
       if (next) {
+        root.clearDayDetails()
         root.snapshot = next
         root.error = ""
         root.failures = 0
-        root.clearDayDetails()
         cacheFile.setText(Model.serializeCache(next))
       } else {
         root.error = Model.failureReason(exitCode, fetchErr.text)
