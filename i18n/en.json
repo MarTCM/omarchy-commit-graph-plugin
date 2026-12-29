@@ -1,0 +1,22 @@
+{
+  "today": { "one": "%1 contribution today", "other": "%1 contributions today" },
+  "todayNone": "No contributions today",
+  "streak": { "one": "%1 day streak", "other": "%1 day streak" },
+  "loading": "Loading your contributions…",
+  "error.missing": "GitHub CLI isn't installed. Install it with “sudo pacman -S github-cli”, then run “gh auth login”.",
+  "error.auth": "You're not signed in to GitHub. Run “gh auth login” in a terminal.",
+  "error.network": "Couldn't reach GitHub. Trying again soon.",
+  "card.total": { "one": "%1 contribution in the last year", "other": "%1 contributions in the last year" },
+  "card.updated": "Updated %1",
+  "card.updating": "Updating…",
+  "card.open": "Open on GitHub",
+  "card.day": { "one": "%1 contribution on %2", "other": "%1 contributions on %2" },
+  "card.dayNone": "No contributions on %1",
+  "card.less": "Less",
+  "card.more": "More",
+  "stat.today": "Today",
+  "stat.current": "Current streak",
+  "stat.longest": "Longest streak",
+  "stat.best": "Best day",
+  "stat.days": { "one": "%1 day", "other": "%1 days" }
+}
