@@ -80,3 +80,7 @@ omarchy restart shell
 
 To translate it, copy `i18n/en.json` to your language's code, such as
 `i18n/fr.json`, and translate the values.
+
+## License
+
+MIT

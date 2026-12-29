@@ -4,6 +4,7 @@
   "name": "Commit Graph",
   "version": "1.0.0",
   "author": "MarTCM",
+  "license": "MIT",
   "description": "Your GitHub contributions in the bar: the last two weeks at a glance, the full year on click",
   "homepage": "https://github.com/MarTCM/omarchy-commit-graph-plugin",
   "kinds": ["service", "bar-widget"],
