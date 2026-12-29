@@ -30,6 +30,17 @@ Item {
 
   property var hoveredDay: null
   readonly property var describedDay: hoveredDay || Model.recentDays(snapshot, 1, widget.todayKey)[0] || null
+  readonly property string describedDate: describedDay ? describedDay.date : ""
+  readonly property var dayDetails: describedDate !== "" && widget.dayDetailsCache
+    ? (widget.dayDetailsCache[describedDate] || null) : null
+  readonly property var visibleDayRepos: dayDetails && dayDetails.repos ? dayDetails.repos.slice(0, 5) : []
+  readonly property int hiddenDayRepoCount: dayDetails && dayDetails.repos
+    ? Math.max(0, dayDetails.repos.length - visibleDayRepos.length) : 0
+  readonly property bool dayHasActivity: !!dayDetails && (visibleDayRepos.length > 0 || dayDetails.otherPrivate > 0)
+  readonly property bool dayIsLoading: !!describedDay && describedDay.count > 0 && !dayDetails
+    && (dayFetchTimer.running || widget.loadingDayKey === describedDate)
+  readonly property bool dayHasError: !!describedDay && describedDay.count > 0 && !dayDetails
+    && !dayIsLoading && widget.dayErrorKey === describedDate
   readonly property string breakdownText: {
     var entries = Model.breakdownEntries(root.snapshot ? root.snapshot.breakdown : null)
     if (entries.length === 0) return ""
@@ -37,6 +48,46 @@ Item {
     for (var i = 0; i < entries.length; i++)
       parts.push(strings.tn(entries[i].key, entries[i].count).arg(root.number(entries[i].count)))
     return parts.join(strings.t("breakdown.separator"))
+  }
+
+  function scheduleDayFetch() {
+    dayFetchTimer.stop()
+    if (!root.snapshot || !root.describedDay || root.describedDay.count <= 0) {
+      root.widget.cancelDayDetails()
+      return
+    }
+    if (root.dayDetails) return
+    dayFetchTimer.interval = root.hoveredDay ? 280 : 50
+    dayFetchTimer.restart()
+  }
+
+  function repoSummary(repo) {
+    var entries = Model.repoActivityEntries(repo)
+    var parts = []
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i]
+      parts.push(entry.count > 0
+        ? strings.tn(entry.key, entry.count).arg(root.number(entry.count))
+        : strings.t(entry.key))
+    }
+    return parts.join(strings.t("day.itemSeparator"))
+  }
+
+  onDescribedDayChanged: scheduleDayFetch()
+  onSnapshotChanged: scheduleDayFetch()
+  Component.onCompleted: scheduleDayFetch()
+  Component.onDestruction: {
+    dayFetchTimer.stop()
+    root.widget.cancelDayDetails()
+  }
+
+  Timer {
+    id: dayFetchTimer
+    repeat: false
+    onTriggered: {
+      if (root.describedDay && root.describedDay.count > 0 && !root.dayDetails)
+        root.widget.requestDayDetails(root.describedDay.date)
+    }
   }
 
   function number(value) {
@@ -256,53 +307,149 @@ Item {
       }
     }
 
-    Item {
+    Column {
       width: parent.width
-      // Room for two lines where the longest date needs them, so the card
-      // doesn't jump as the pointer moves.
-      height: Math.max(dayLabel.height, legend.height, width < Style.space(480) ? Style.font.bodySmall * 2.8 : 0)
+      spacing: Style.space(6)
 
-      Label {
-        id: dayLabel
-        anchors.left: parent.left
-        anchors.right: legend.left
-        anchors.rightMargin: Style.space(12)
-        anchors.verticalCenter: parent.verticalCenter
-        wrapMode: Text.Wrap
-        text: root.snapshot ? root.dayText(root.describedDay) : ""
-      }
-
-      Row {
-        id: legend
-        anchors.right: parent.right
-        anchors.verticalCenter: parent.verticalCenter
-        spacing: root.gap
+      Item {
+        width: parent.width
+        // Room for two lines where the longest date needs them, so the card
+        // doesn't jump as the pointer moves.
+        height: Math.max(dayLabel.height, legend.height, width < Style.space(480) ? Style.font.bodySmall * 2.8 : 0)
 
         Label {
-          color: root.dim
-          font.pixelSize: Style.font.caption
-          rightPadding: Style.space(3)
-          text: strings.t("card.less")
+          id: dayLabel
+          anchors.left: parent.left
+          anchors.right: legend.left
+          anchors.rightMargin: Style.space(12)
+          anchors.verticalCenter: parent.verticalCenter
+          wrapMode: Text.Wrap
+          text: root.snapshot ? root.dayText(root.describedDay) : ""
         }
 
-        Repeater {
-          model: 5
+        Row {
+          id: legend
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: root.gap
+
+          Label {
+            color: root.dim
+            font.pixelSize: Style.font.caption
+            rightPadding: Style.space(3)
+            text: strings.t("card.less")
+          }
+
+          Repeater {
+            model: 5
+
+            Rectangle {
+              required property int index
+              anchors.verticalCenter: parent.verticalCenter
+              width: root.cell
+              height: root.cell
+              radius: Math.round(root.cell * 0.2)
+              color: root.widget.levelColor(index)
+            }
+          }
+
+          Label {
+            color: root.dim
+            font.pixelSize: Style.font.caption
+            leftPadding: Style.space(3)
+            text: strings.t("card.more")
+          }
+        }
+      }
+
+      Item {
+        id: activityArea
+        width: parent.width
+        visible: !!root.snapshot
+        readonly property real minRowHeight: Style.font.caption + Style.space(10)
+        height: Math.max(minRowHeight, root.dayHasActivity ? activityFlow.implicitHeight : 0)
+
+        Flow {
+          id: activityFlow
+          width: parent.width
+          spacing: Style.space(6)
+          visible: root.dayHasActivity
+
+          Repeater {
+            model: root.visibleDayRepos
+
+            Rectangle {
+              required property var modelData
+              color: Util.alpha(root.foreground, 0.07)
+              radius: Style.space(4)
+              height: pillRow.implicitHeight + Style.space(6)
+              width: Math.min(activityFlow.width, pillRow.implicitWidth + Style.space(12))
+
+              Row {
+                id: pillRow
+                anchors.centerIn: parent
+                spacing: Style.space(5)
+
+                Label {
+                  text: modelData.displayName
+                  color: root.foreground
+                  font.pixelSize: Style.font.caption
+                  font.bold: true
+                  elide: Text.ElideRight
+                  width: Math.min(implicitWidth, Math.max(Style.space(60), activityFlow.width - Style.space(24) - summaryLabel.implicitWidth))
+                }
+
+                Label {
+                  id: summaryLabel
+                  text: root.repoSummary(modelData)
+                  color: root.dim
+                  font.pixelSize: Style.font.caption
+                }
+              }
+            }
+          }
 
           Rectangle {
-            required property int index
-            anchors.verticalCenter: parent.verticalCenter
-            width: root.cell
-            height: root.cell
-            radius: Math.round(root.cell * 0.2)
-            color: root.widget.levelColor(index)
+            visible: root.hiddenDayRepoCount > 0
+            color: Util.alpha(root.foreground, 0.05)
+            radius: Style.space(4)
+            height: moreReposLabel.implicitHeight + Style.space(6)
+            width: moreReposLabel.implicitWidth + Style.space(12)
+
+            Label {
+              id: moreReposLabel
+              anchors.centerIn: parent
+              color: root.dim
+              font.pixelSize: Style.font.caption
+              text: strings.t("day.moreRepos").arg(root.number(root.hiddenDayRepoCount))
+            }
+          }
+
+          Rectangle {
+            visible: !!root.dayDetails && root.dayDetails.otherPrivate > 0
+            color: Util.alpha(root.foreground, 0.05)
+            radius: Style.space(4)
+            height: otherPrivateLabel.implicitHeight + Style.space(6)
+            width: otherPrivateLabel.implicitWidth + Style.space(12)
+
+            Label {
+              id: otherPrivateLabel
+              anchors.centerIn: parent
+              color: root.dim
+              font.pixelSize: Style.font.caption
+              text: root.dayDetails && root.dayDetails.otherPrivate > 0
+                ? strings.tn("breakdown.restricted", root.dayDetails.otherPrivate).arg(root.number(root.dayDetails.otherPrivate))
+                : ""
+            }
           }
         }
 
         Label {
+          anchors.verticalCenter: parent.verticalCenter
+          visible: root.dayIsLoading || root.dayHasError
           color: root.dim
           font.pixelSize: Style.font.caption
-          leftPadding: Style.space(3)
-          text: strings.t("card.more")
+          text: root.dayIsLoading ? strings.t("day.loading") : strings.t("day.error")
         }
       }
     }
