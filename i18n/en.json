@@ -2,6 +2,7 @@
   "today": { "one": "%1 contribution today", "other": "%1 contributions today" },
   "todayNone": "No contributions today",
   "streak": { "one": "%1 day streak", "other": "%1 day streak" },
+  "streakAtRisk": { "one": "%1 day streak — contribute today to keep it", "other": "%1 day streak — contribute today to keep it" },
   "loading": "Loading your contributions…",
   "error.missing": "GitHub CLI isn't installed. Install it with “sudo pacman -S github-cli”, then run “gh auth login”.",
   "error.auth": "You're not signed in to GitHub. Run “gh auth login” in a terminal.",
@@ -9,6 +10,7 @@
   "card.total": { "one": "%1 contribution in the last year", "other": "%1 contributions in the last year" },
   "card.updated": "Updated %1",
   "card.updating": "Updating…",
+  "card.refresh": "Refresh",
   "card.open": "Open on GitHub",
   "card.day": { "one": "%1 contribution on %2", "other": "%1 contributions on %2" },
   "card.dayNone": "No contributions on %1",
@@ -18,5 +20,12 @@
   "stat.current": "Current streak",
   "stat.longest": "Longest streak",
   "stat.best": "Best day",
-  "stat.days": { "one": "%1 day", "other": "%1 days" }
+  "stat.days": { "one": "%1 day", "other": "%1 days" },
+  "breakdown.separator": " · ",
+  "breakdown.commits": { "one": "%1 commit", "other": "%1 commits" },
+  "breakdown.pullRequests": { "one": "%1 PR", "other": "%1 PRs" },
+  "breakdown.reviews": { "one": "%1 review", "other": "%1 reviews" },
+  "breakdown.issues": { "one": "%1 issue", "other": "%1 issues" },
+  "breakdown.repositories": { "one": "%1 repo", "other": "%1 repos" },
+  "breakdown.restricted": { "one": "%1 private", "other": "%1 private" }
 }
