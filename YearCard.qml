@@ -30,9 +30,23 @@ Item {
 
   property var hoveredDay: null
   readonly property var describedDay: hoveredDay || Model.recentDays(snapshot, 1, widget.todayKey)[0] || null
+  readonly property string breakdownText: {
+    var entries = Model.breakdownEntries(root.snapshot ? root.snapshot.breakdown : null)
+    if (entries.length === 0) return ""
+    var parts = []
+    for (var i = 0; i < entries.length; i++)
+      parts.push(strings.tn(entries[i].key, entries[i].count).arg(root.number(entries[i].count)))
+    return parts.join(strings.t("breakdown.separator"))
+  }
 
   function number(value) {
     return Commons.I18n.formatNumber(value)
+  }
+
+  function dayAt(x, y) {
+    if (x < 0 || y < 0) return null
+    var week = root.columns[Math.floor(x / root.pitch)]
+    return (week && week[Math.floor(y / root.pitch)]) || null
   }
 
   function dayText(day) {
@@ -65,15 +79,15 @@ Item {
     spacing: Style.space(12)
 
     Item {
+      id: header
       width: parent.width
-      height: Math.max(heading.height, profileButton.height)
-      // With nothing to show and nothing on its way, the error says it all.
-      visible: !!root.snapshot || root.widget.error === "" || root.widget.loading
+      height: Math.max(heading.height, actions.height)
+      readonly property bool showErrorInHeader: !root.snapshot && !root.widget.loading && root.widget.errorText !== ""
 
       Column {
         id: heading
         anchors.left: parent.left
-        anchors.right: profileButton.left
+        anchors.right: actions.left
         anchors.rightMargin: Style.space(12)
         anchors.verticalCenter: parent.verticalCenter
         spacing: Style.space(2)
@@ -81,11 +95,14 @@ Item {
         Label {
           width: parent.width
           wrapMode: Text.Wrap
-          font.pixelSize: Style.font.subtitle
-          font.bold: true
-          text: root.snapshot
-            ? strings.tn("card.total", root.snapshot.total).arg(root.number(root.snapshot.total))
-            : strings.t("loading")
+          font.pixelSize: header.showErrorInHeader ? Style.font.bodySmall : Style.font.subtitle
+          font.bold: !header.showErrorInHeader
+          color: header.showErrorInHeader ? Commons.Color.urgent : root.foreground
+          text: header.showErrorInHeader
+            ? root.widget.errorText
+            : root.snapshot
+              ? strings.tn("card.total", root.snapshot.total).arg(root.number(root.snapshot.total))
+              : strings.t("loading")
         }
 
         Label {
@@ -93,31 +110,53 @@ Item {
           elide: Text.ElideRight
           visible: text !== ""
           color: root.dim
-          text: root.widget.loading ? strings.t("card.updating")
+          text: header.showErrorInHeader ? ""
+            : root.widget.loading ? strings.t("card.updating")
             : root.snapshot && root.snapshot.fetchedAt > 0
               ? strings.t("card.updated").arg(new Date(root.snapshot.fetchedAt).toLocaleString(root.formatLocale, Locale.ShortFormat))
               : ""
         }
       }
 
-      Button {
-        id: profileButton
+      Row {
+        id: actions
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
-        visible: !!root.snapshot && root.snapshot.login !== ""
-        bordered: true
-        foreground: root.foreground
-        text: strings.t("card.open")
-        onClicked: {
-          root.widget.openProfile()
-          root.widget.close()
+        spacing: Style.space(6)
+
+        readonly property real buttonHeight: Math.max(refreshButton.implicitHeight, profileButton.implicitHeight)
+
+        Button {
+          id: refreshButton
+          horizontalPadding: Style.spacing.controlPaddingY
+          width: Math.max(actions.buttonHeight, implicitWidth)
+          height: actions.buttonHeight
+          bordered: true
+          foreground: root.foreground
+          iconText: "󰑐"
+          iconSpinning: root.widget.loading
+          tooltipText: strings.t("card.refresh")
+          onClicked: root.widget.refresh()
+        }
+
+        Button {
+          id: profileButton
+          height: actions.buttonHeight
+          visible: !!root.snapshot && root.snapshot.login !== ""
+          bordered: true
+          foreground: root.foreground
+          text: strings.t("card.open")
+          onClicked: {
+            root.widget.openProfile()
+            root.widget.close()
+          }
         }
       }
     }
 
     Label {
       width: parent.width
-      visible: text !== ""
+      visible: text !== "" && !header.showErrorInHeader
       wrapMode: Text.Wrap
       color: Commons.Color.urgent
       text: root.widget.errorText
@@ -183,12 +222,14 @@ Item {
 
               Rectangle {
                 required property var modelData
+                readonly property bool isHovered: !!modelData && !!root.hoveredDay && modelData.date === root.hoveredDay.date
+                readonly property bool isTodayAtRisk: !!modelData && root.widget.streakAtRisk && modelData.date === root.widget.todayKey
                 width: root.cell
                 height: root.cell
                 radius: Math.round(root.cell * 0.2)
                 color: modelData ? root.widget.levelColor(modelData.level) : "transparent"
-                border.width: modelData && root.hoveredDay && modelData.date === root.hoveredDay.date ? 1 : 0
-                border.color: root.foreground
+                border.width: isHovered || isTodayAtRisk ? 1 : 0
+                border.color: isHovered ? root.foreground : Util.alpha(Commons.Color.accent, 0.75)
               }
             }
           }
@@ -198,14 +239,20 @@ Item {
       MouseArea {
         anchors.fill: grid
         hoverEnabled: true
-        acceptedButtons: Qt.NoButton
+        acceptedButtons: Qt.LeftButton
+        cursorShape: root.hoveredDay && root.snapshot && root.snapshot.login !== ""
+          ? Qt.PointingHandCursor : Qt.ArrowCursor
         // The gap after a square counts as that square, so moving across the
         // grid doesn't flicker.
-        onPositionChanged: function(mouse) {
-          var week = root.columns[Math.floor(mouse.x / root.pitch)]
-          root.hoveredDay = (week && week[Math.floor(mouse.y / root.pitch)]) || null
-        }
+        onPositionChanged: function(mouse) { root.hoveredDay = root.dayAt(mouse.x, mouse.y) }
         onExited: root.hoveredDay = null
+        onClicked: function(mouse) {
+          var day = root.dayAt(mouse.x, mouse.y)
+          if (day && root.snapshot && root.snapshot.login !== "") {
+            root.widget.openProfile(day.date)
+            root.widget.close()
+          }
+        }
       }
     }
 
@@ -260,42 +307,56 @@ Item {
       }
     }
 
-    PanelSeparator { width: parent.width; visible: stats.visible }
+    PanelSeparator { width: parent.width; visible: footer.visible }
 
-    Row {
-      id: stats
+    Column {
+      id: footer
       width: parent.width
       visible: !!root.snapshot
+      spacing: Style.space(8)
 
-      Repeater {
-        model: [
-          { label: "stat.today", value: root.number(root.widget.todayCount) },
-          { label: "stat.current", value: root.streakText(root.streaks.current) },
-          { label: "stat.longest", value: root.streakText(root.streaks.longest) },
-          { label: "stat.best", value: root.number(Model.bestCount(root.snapshot)) }
-        ]
+      Row {
+        id: stats
+        width: parent.width
 
-        Column {
-          required property var modelData
-          width: stats.width / 4
-          rightPadding: Style.space(8)
-          spacing: Style.space(2)
+        Repeater {
+          model: [
+            { label: "stat.today", value: root.number(root.widget.todayCount) },
+            { label: "stat.current", value: root.streakText(root.streaks.current) },
+            { label: "stat.longest", value: root.streakText(root.streaks.longest) },
+            { label: "stat.best", value: root.number(Model.bestCount(root.snapshot)) }
+          ]
 
-          Label {
-            width: parent.width - parent.rightPadding
-            elide: Text.ElideRight
-            font.pixelSize: Style.font.title
-            font.bold: true
-            text: modelData.value
-          }
+          Column {
+            required property var modelData
+            width: stats.width / 4
+            rightPadding: Style.space(8)
+            spacing: Style.space(2)
 
-          Label {
-            width: parent.width - parent.rightPadding
-            wrapMode: Text.Wrap
-            color: root.dim
-            text: strings.t(modelData.label)
+            Label {
+              width: parent.width - parent.rightPadding
+              elide: Text.ElideRight
+              font.pixelSize: Style.font.title
+              font.bold: true
+              text: modelData.value
+            }
+
+            Label {
+              width: parent.width - parent.rightPadding
+              wrapMode: Text.Wrap
+              color: root.dim
+              text: strings.t(modelData.label)
+            }
           }
         }
+      }
+
+      Label {
+        width: parent.width
+        visible: text !== ""
+        wrapMode: Text.Wrap
+        color: root.dim
+        text: root.breakdownText
       }
     }
   }
