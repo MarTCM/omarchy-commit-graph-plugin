@@ -32,6 +32,7 @@ BarWidget {
   readonly property var days: Model.recentDays(snapshot, dayCount, todayKey)
   readonly property int todayCount: days.length > 0 ? days[days.length - 1].count : 0
   readonly property var streaks: Model.streaks(snapshot, todayKey)
+  readonly property bool streakAtRisk: !!snapshot && error === "" && Model.isStreakAtRisk(streaks, todayCount)
   readonly property color foreground: bar ? bar.barForeground : Commons.Color.foreground
 
   readonly property string errorText: error !== "" ? strings.t("error." + error) : ""
@@ -42,7 +43,10 @@ BarWidget {
     if (errorText !== "") return errorText
     if (!snapshot) return strings.t("loading")
     if (streaks.current < 2) return todayText
-    return todayText + "\n" + strings.tn("streak", streaks.current).arg(Commons.I18n.formatNumber(streaks.current))
+    var streakLine = streakAtRisk
+      ? strings.tn("streakAtRisk", streaks.current).arg(Commons.I18n.formatNumber(streaks.current))
+      : strings.tn("streak", streaks.current).arg(Commons.I18n.formatNumber(streaks.current))
+    return todayText + "\n" + streakLine
   }
 
   // Shades of the theme's accent. The lowest starts well clear of an empty
@@ -56,9 +60,9 @@ BarWidget {
     if (service) service.refresh()
   }
 
-  function openProfile() {
-    if (snapshot && snapshot.login !== "")
-      Util.execArgv(["omarchy-launch-browser", "https://github.com/" + snapshot.login])
+  function openProfile(dateKey) {
+    var url = snapshot ? Model.profileUrl(snapshot.login, dateKey) : ""
+    if (url !== "") Util.execArgv(["omarchy-launch-browser", url])
   }
 
   // ---- The card. open/close/opened is what `omarchy-shell shell toggle`
@@ -140,10 +144,14 @@ BarWidget {
 
           Rectangle {
             required property var modelData
+            required property int index
+            readonly property bool atRisk: root.streakAtRisk && index === root.days.length - 1
             width: strip.cell
             height: strip.cell
             radius: Math.round(strip.cell * 0.2)
             color: root.levelColor(modelData.level)
+            border.width: atRisk ? 1 : 0
+            border.color: Util.alpha(Commons.Color.accent, 0.75)
           }
         }
       }
