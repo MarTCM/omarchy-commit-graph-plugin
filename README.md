@@ -72,6 +72,7 @@ omarchy-shell martcm.commit-graph refresh
 
 ```bash
 node --test tests/
+python3 tests/card/run.py
 omarchy plugin validate .
 omarchy agent look plugin .
 ```
