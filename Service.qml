@@ -32,7 +32,11 @@ Item {
   readonly property bool online: Networking.connectivity === NetworkConnectivity.Full
 
   readonly property string query: "query($from: DateTime!, $to: DateTime!) { viewer { login"
-    + " contributionsCollection(from: $from, to: $to) { contributionCalendar { weeks {"
+    + " contributionsCollection(from: $from, to: $to) {"
+    + " totalCommitContributions totalPullRequestContributions"
+    + " totalPullRequestReviewContributions totalIssueContributions"
+    + " totalRepositoryContributions restrictedContributionsCount"
+    + " contributionCalendar { weeks {"
     + " contributionDays { date contributionCount contributionLevel } } } } } }"
 
   function refresh() {
