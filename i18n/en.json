@@ -16,6 +16,7 @@
   "card.dayNone": "No contributions on %1",
   "day.loading": "Loading activity…",
   "day.error": "Couldn't load day details",
+  "day.empty": "No repository details",
   "day.created": "created",
   "day.itemSeparator": ", ",
   "day.moreRepos": "+%1 more",
