@@ -8,22 +8,41 @@ const Model = require("../Model.js")
 const NOW = Date.UTC(2026, 11, 29, 12)
 const LEVELS = ["NONE", "FIRST_QUARTILE", "SECOND_QUARTILE", "THIRD_QUARTILE", "FOURTH_QUARTILE"]
 
-function response(days, login = "octocat") {
-  return JSON.stringify({ data: { viewer: { login, contributionsCollection: { contributionCalendar: {
-    weeks: [{ contributionDays: days.map(([date, count, level]) => ({
-      date, contributionCount: count, contributionLevel: LEVELS[level ?? (count ? 1 : 0)] ?? level
-    })) }]
-  } } } } })
+function response(days, login = "octocat", breakdown = null) {
+  const collection = {
+    ...(breakdown || {}),
+    contributionCalendar: {
+      weeks: [{ contributionDays: days.map(([date, count, level]) => ({
+        date, contributionCount: count, contributionLevel: LEVELS[level ?? (count ? 1 : 0)] ?? level
+      })) }]
+    }
+  }
+  return JSON.stringify({ data: { viewer: { login, contributionsCollection: collection } } })
 }
 
-const snapshotOf = (days) => Model.parseResponse(response(days), NOW)
+const snapshotOf = (days, breakdown = null) => Model.parseResponse(response(days, "octocat", breakdown), NOW)
 
 test("reads GitHub's answer", () => {
-  const snapshot = snapshotOf([["2026-12-28", 193, 4], ["2026-12-29", 48, 3]])
+  const snapshot = snapshotOf([["2026-12-28", 193, 4], ["2026-12-29", 48, 3]], {
+    totalCommitContributions: 120,
+    totalPullRequestContributions: 12,
+    totalPullRequestReviewContributions: 5,
+    totalIssueContributions: 4,
+    totalRepositoryContributions: 0,
+    restrictedContributionsCount: 100
+  })
   assert.deepEqual(snapshot, {
     login: "octocat", total: 241, fetchedAt: NOW,
-    days: [{ date: "2026-12-28", count: 193, level: 4 }, { date: "2026-12-29", count: 48, level: 3 }]
+    days: [{ date: "2026-12-28", count: 193, level: 4 }, { date: "2026-12-29", count: 48, level: 3 }],
+    breakdown: { commits: 120, pullRequests: 12, reviews: 5, issues: 4, repositories: 0, restricted: 100 }
   })
+})
+
+test("accepts an answer without a breakdown, and rejects a malformed breakdown", () => {
+  assert.equal(snapshotOf([["2026-12-29", 1]]).breakdown, null)
+  assert.equal(snapshotOf([["2026-12-29", 1]], { totalCommitContributions: -1 }), null)
+  assert.equal(snapshotOf([["2026-12-29", 1]], { totalCommitContributions: "<b>9</b>" }), null)
+  assert.equal(snapshotOf([["2026-12-29", 1]], { totalCommitContributions: null }), null)
 })
 
 test("puts days in order", () => {
@@ -54,15 +73,61 @@ test("drops a login that isn't one, since it ends up in a URL and on screen", ()
 })
 
 test("the saved graph survives a round trip", () => {
-  const snapshot = snapshotOf([["2026-12-28", 193, 4], ["2026-12-29", 48, 3]])
+  const snapshot = snapshotOf([["2026-12-28", 193, 4], ["2026-12-29", 48, 3]], {
+    totalCommitContributions: 200,
+    totalPullRequestContributions: 10,
+    totalPullRequestReviewContributions: 0,
+    totalIssueContributions: 1,
+    totalRepositoryContributions: 0,
+    restrictedContributionsCount: 30
+  })
   assert.deepEqual(Model.parseCache(Model.serializeCache(snapshot), NOW), snapshot)
+  const legacy = snapshotOf([["2026-12-29", 3]])
+  assert.deepEqual(Model.parseCache(Model.serializeCache(legacy), NOW), legacy)
 })
 
 test("a damaged saved graph is ignored, and one from the future refreshes at once", () => {
-  for (const raw of ["", "{", "[]", '{"version":2,"days":[]}', '{"version":1,"days":[{"date":"x","count":1,"level":1}]}'])
+  for (const raw of [
+    "", "{", "[]", '{"version":2,"days":[]}',
+    '{"version":1,"days":[{"date":"x","count":1,"level":1}]}',
+    '{"version":1,"days":[{"date":"2026-12-29","count":1,"level":1}],"breakdown":"bad"}',
+    '{"version":1,"days":[{"date":"2026-12-29","count":1,"level":1}],"breakdown":{"commits":"<img src=x>"}}'
+  ])
     assert.equal(Model.parseCache(raw, NOW), null, raw)
   const later = { ...snapshotOf([["2026-12-29", 1]]), fetchedAt: NOW + 1 }
   assert.equal(Model.parseCache(Model.serializeCache(later), NOW).fetchedAt, 0)
+})
+
+test("builds safe GitHub profile and day URLs", () => {
+  assert.equal(Model.profileUrl("octocat"), "https://github.com/octocat")
+  assert.equal(Model.profileUrl("octocat", "2026-12-29"), "https://github.com/octocat?tab=overview&from=2026-12-29&to=2026-12-29")
+  assert.equal(Model.profileUrl("", "2026-12-29"), "")
+  assert.equal(Model.profileUrl("<img src=x>", "2026-12-29"), "")
+  assert.equal(Model.profileUrl("octocat", "2026-02-30"), "")
+  assert.equal(Model.profileUrl("octocat", "2026-12-29&evil=1"), "")
+  assert.equal(Model.profileUrl("octocat", "<img src=x>"), "")
+})
+
+test("lists only non-zero breakdown categories in display order", () => {
+  assert.deepEqual(Model.breakdownEntries(null), [])
+  assert.deepEqual(Model.breakdownEntries({
+    commits: 122, pullRequests: 7, reviews: 0, issues: 2, repositories: 16, restricted: 800
+  }), [
+    { key: "breakdown.commits", count: 122 },
+    { key: "breakdown.pullRequests", count: 7 },
+    { key: "breakdown.issues", count: 2 },
+    { key: "breakdown.repositories", count: 16 },
+    { key: "breakdown.restricted", count: 800 }
+  ])
+})
+
+test("flags a streak at risk only when an active streak has nothing today", () => {
+  assert.equal(Model.isStreakAtRisk({ current: 5, longest: 10 }, 0), true)
+  assert.equal(Model.isStreakAtRisk({ current: 2, longest: 2 }, 0), true)
+  assert.equal(Model.isStreakAtRisk({ current: 5, longest: 10 }, 1), false)
+  assert.equal(Model.isStreakAtRisk({ current: 1, longest: 5 }, 0), false)
+  assert.equal(Model.isStreakAtRisk({ current: 0, longest: 5 }, 0), false)
+  assert.equal(Model.isStreakAtRisk(null, 0), false)
 })
 
 test("recent days end today, with gaps filled in", () => {

@@ -76,22 +76,70 @@ function cleanLogin(value) {
   return /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(login) ? login : ""
 }
 
+function profileUrl(login, dateKey) {
+  var safeLogin = cleanLogin(login)
+  if (!safeLogin) return ""
+  var base = "https://github.com/" + safeLogin
+  if (dateKey === undefined || dateKey === null || dateKey === "") return base
+  if (isNaN(dayNumber(dateKey))) return ""
+  var safeDate = String(dateKey)
+  return base + "?tab=overview&from=" + safeDate + "&to=" + safeDate
+}
+
+function cleanNonNegativeInt(value) {
+  if (value === null || value === "" || typeof value === "boolean") return NaN
+  var number = Math.floor(Number(value))
+  if (!isFinite(number) || number < 0) return NaN
+  return Math.min(number, MAX_COUNT)
+}
+
+var BREAKDOWN_KEYS = [
+  ["commits", "totalCommitContributions", "breakdown.commits"],
+  ["pullRequests", "totalPullRequestContributions", "breakdown.pullRequests"],
+  ["reviews", "totalPullRequestReviewContributions", "breakdown.reviews"],
+  ["issues", "totalIssueContributions", "breakdown.issues"],
+  ["repositories", "totalRepositoryContributions", "breakdown.repositories"],
+  ["restricted", "restrictedContributionsCount", "breakdown.restricted"]
+]
+
+// Returns null when no breakdown fields are present (e.g. an older cache),
+// undefined when any field is invalid, or a sanitized breakdown object.
+function cleanBreakdown(source, useGraphqlKeys) {
+  if (source === undefined || source === null) return null
+  if (typeof source !== "object" || Array.isArray(source)) return undefined
+  var present = false
+  var result = {}
+  for (var i = 0; i < BREAKDOWN_KEYS.length; i++) {
+    var outKey = BREAKDOWN_KEYS[i][0]
+    var inKey = useGraphqlKeys ? BREAKDOWN_KEYS[i][1] : outKey
+    if (source[inKey] === undefined) {
+      result[outKey] = 0
+      continue
+    }
+    present = true
+    var count = cleanNonNegativeInt(source[inKey])
+    if (isNaN(count)) return undefined
+    result[outKey] = count
+  }
+  return present ? result : null
+}
+
 function cleanDay(date, count, level) {
   if (isNaN(dayNumber(date))) return null
-  var number = Math.floor(Number(count))
-  if (!isFinite(number) || number < 0) return null
+  var number = cleanNonNegativeInt(count)
+  if (isNaN(number)) return null
   var step = Math.floor(Number(level))
   if (!isFinite(step)) return null
   return {
     date: String(date),
-    count: Math.min(number, MAX_COUNT),
+    count: number,
     level: Math.max(0, Math.min(4, step))
   }
 }
 
 // One entry a day in order, whatever order they came in. Null when there is
 // nothing usable, so a broken answer never replaces a good graph.
-function buildSnapshot(login, days, fetchedAt) {
+function buildSnapshot(login, days, fetchedAt, breakdown) {
   if (days.length === 0 || days.length > MAX_DAYS) return null
   var sorted = days.slice().sort(function(a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0 })
   var unique = []
@@ -101,7 +149,7 @@ function buildSnapshot(login, days, fetchedAt) {
     unique.push(sorted[i])
     total += sorted[i].count
   }
-  return { login: cleanLogin(login), days: unique, total: total, fetchedAt: fetchedAt }
+  return { login: cleanLogin(login), days: unique, total: total, fetchedAt: fetchedAt, breakdown: breakdown || null }
 }
 
 function parseJson(raw) {
@@ -122,6 +170,9 @@ function parseResponse(raw, nowMs) {
   var calendar = collection ? collection.contributionCalendar : null
   if (!calendar || !Array.isArray(calendar.weeks)) return null
 
+  var breakdown = cleanBreakdown(collection, true)
+  if (breakdown === undefined) return null
+
   var days = []
   for (var w = 0; w < calendar.weeks.length; w++) {
     var week = calendar.weeks[w] ? calendar.weeks[w].contributionDays : null
@@ -133,7 +184,7 @@ function parseResponse(raw, nowMs) {
       days.push(day)
     }
   }
-  return buildSnapshot(viewer.login, days, nowMs)
+  return buildSnapshot(viewer.login, days, nowMs, breakdown)
 }
 
 // The saved graph is a file anyone could have edited, so it is checked like
@@ -142,6 +193,8 @@ function parseCache(raw, nowMs) {
   var parsed = parseJson(raw)
   if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.days)) return null
   if (parsed.days.length > MAX_DAYS) return null
+  var breakdown = cleanBreakdown(parsed.breakdown, false)
+  if (breakdown === undefined) return null
   var days = []
   for (var i = 0; i < parsed.days.length; i++) {
     var entry = parsed.days[i] || {}
@@ -152,16 +205,18 @@ function parseCache(raw, nowMs) {
   var fetchedAt = Number(parsed.fetchedAt)
   // A time in the future would hold off every refresh until it came round.
   if (!isFinite(fetchedAt) || fetchedAt < 0 || fetchedAt > nowMs) fetchedAt = 0
-  return buildSnapshot(parsed.login, days, fetchedAt)
+  return buildSnapshot(parsed.login, days, fetchedAt, breakdown)
 }
 
 function serializeCache(snapshot) {
-  return JSON.stringify({
+  var payload = {
     version: 1,
     login: snapshot.login,
     fetchedAt: snapshot.fetchedAt,
     days: snapshot.days
-  }) + "\n"
+  }
+  if (snapshot.breakdown) payload.breakdown = snapshot.breakdown
+  return JSON.stringify(payload) + "\n"
 }
 
 function daysByNumber(snapshot) {
@@ -251,6 +306,20 @@ function bestCount(snapshot) {
   return best
 }
 
+function isStreakAtRisk(streaksInfo, todayCount) {
+  return !!(streaksInfo && streaksInfo.current >= 2 && todayCount === 0)
+}
+
+function breakdownEntries(breakdown) {
+  if (!breakdown) return []
+  var entries = []
+  for (var i = 0; i < BREAKDOWN_KEYS.length; i++) {
+    var count = breakdown[BREAKDOWN_KEYS[i][0]]
+    if (count > 0) entries.push({ key: BREAKDOWN_KEYS[i][2], count: count })
+  }
+  return entries
+}
+
 // What went wrong, in terms of what the user can do about it: "missing" (no
 // GitHub CLI), "auth" (not signed in, or the sign-in no longer works) or
 // "network" (anything that may pass by itself).
@@ -279,9 +348,10 @@ function boundedInteger(value, fallback, minimum, maximum) {
 if (typeof module !== "undefined") {
   module.exports = {
     dateKey: dateKey, dayNumber: dayNumber, keyForDayNumber: keyForDayNumber, weekday: weekday,
-    localDate: localDate, queryRange: queryRange, parseResponse: parseResponse, parseCache: parseCache,
-    serializeCache: serializeCache, recentDays: recentDays, yearGrid: yearGrid, monthLabels: monthLabels,
-    streaks: streaks, bestCount: bestCount, failureReason: failureReason, retryDelay: retryDelay,
+    localDate: localDate, queryRange: queryRange, profileUrl: profileUrl, parseResponse: parseResponse,
+    parseCache: parseCache, serializeCache: serializeCache, recentDays: recentDays, yearGrid: yearGrid,
+    monthLabels: monthLabels, streaks: streaks, bestCount: bestCount, isStreakAtRisk: isStreakAtRisk,
+    breakdownEntries: breakdownEntries, failureReason: failureReason, retryDelay: retryDelay,
     isDue: isDue, boundedInteger: boundedInteger
   }
 }
