@@ -60,9 +60,10 @@ omarchy-shell martcm.commit-graph refresh
   haven't contributed yet today, today's square gets a subtle accent outline and
   the tooltip reminds you.
 - **What it sends:** one request to GitHub's API at each refresh, made by `gh`
-  with your own sign-in, plus one on-demand request when you hover an active day
-  in the card (cached in memory only). The plugin never sees your token and
-  contacts nothing else. Remove it from the bar and the requests stop.
+  with your own sign-in, plus on-demand requests (up to three at a time) for
+  active days you view in the card, cached in memory until the next refresh.
+  The plugin never sees your token and contacts nothing else. Remove it from
+  the bar and the requests stop.
 - **What it saves:** the last graph, in `~/.cache/martcm.commit-graph/`, in a
   folder only you can open. Per-day repository details stay in memory and are
   never written to disk. When GitHub can't be reached, the strip shows the saved

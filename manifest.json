@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "martcm.commit-graph",
   "name": "Commit Graph",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "author": "MarTCM",
   "license": "MIT",
   "description": "Your GitHub contributions in the bar: the last two weeks at a glance, the full year on click",
