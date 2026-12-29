@@ -28,19 +28,32 @@ Item {
   readonly property var columns: Model.yearGrid(snapshot, weeks, widget.todayKey)
   readonly property var streaks: widget.streaks
 
-  property var hoveredDay: null
-  readonly property var describedDay: hoveredDay || Model.recentDays(snapshot, 1, widget.todayKey)[0] || null
+  property string hoveredDate: ""
+  readonly property var describedDay: {
+    if (hoveredDate !== "") {
+      var days = snapshot ? snapshot.days : null
+      if (days) {
+        for (var i = 0; i < days.length; i++)
+          if (days[i].date === hoveredDate) return days[i]
+      }
+      return { date: hoveredDate, count: 0, level: 0 }
+    }
+    return Model.recentDays(snapshot, 1, widget.todayKey)[0] || null
+  }
   readonly property string describedDate: describedDay ? describedDay.date : ""
   readonly property var dayDetails: describedDate !== "" && widget.dayDetailsCache
     ? (widget.dayDetailsCache[describedDate] || null) : null
   readonly property var visibleDayRepos: dayDetails && dayDetails.repos ? dayDetails.repos.slice(0, 5) : []
   readonly property int hiddenDayRepoCount: dayDetails && dayDetails.repos
     ? Math.max(0, dayDetails.repos.length - visibleDayRepos.length) : 0
+  readonly property bool dayHasCount: !!snapshot && !!describedDay && describedDay.count > 0
   readonly property bool dayHasActivity: !!dayDetails && (visibleDayRepos.length > 0 || dayDetails.otherPrivate > 0)
-  readonly property bool dayIsLoading: !!describedDay && describedDay.count > 0 && !dayDetails
-    && (dayFetchTimer.running || widget.loadingDayKey === describedDate)
-  readonly property bool dayHasError: !!describedDay && describedDay.count > 0 && !dayDetails
-    && !dayIsLoading && widget.dayErrorKey === describedDate
+  readonly property bool dayIsEmpty: dayHasCount && !!dayDetails && !dayHasActivity
+  readonly property bool dayFetching: describedDate !== "" && !!(widget.loadingDayKeys && widget.loadingDayKeys[describedDate])
+  readonly property bool dayFailed: describedDate !== "" && !!(widget.dayErrors && widget.dayErrors[describedDate])
+  readonly property string wantedDate: dayHasCount && !dayDetails && !dayFetching && !dayFailed ? describedDate : ""
+  readonly property bool dayIsLoading: dayHasCount && !dayDetails && (dayFetchTimer.running || dayFetching)
+  readonly property bool dayHasError: dayHasCount && !dayDetails && !dayIsLoading && dayFailed
   readonly property string breakdownText: {
     var entries = Model.breakdownEntries(root.snapshot ? root.snapshot.breakdown : null)
     if (entries.length === 0) return ""
@@ -48,17 +61,6 @@ Item {
     for (var i = 0; i < entries.length; i++)
       parts.push(strings.tn(entries[i].key, entries[i].count).arg(root.number(entries[i].count)))
     return parts.join(strings.t("breakdown.separator"))
-  }
-
-  function scheduleDayFetch() {
-    dayFetchTimer.stop()
-    if (!root.snapshot || !root.describedDay || root.describedDay.count <= 0) {
-      root.widget.cancelDayDetails()
-      return
-    }
-    if (root.dayDetails) return
-    dayFetchTimer.interval = root.hoveredDay ? 280 : 50
-    dayFetchTimer.restart()
   }
 
   function repoSummary(repo) {
@@ -73,21 +75,19 @@ Item {
     return parts.join(strings.t("day.itemSeparator"))
   }
 
-  onDescribedDayChanged: scheduleDayFetch()
-  onSnapshotChanged: scheduleDayFetch()
-  Component.onCompleted: scheduleDayFetch()
-  Component.onDestruction: {
-    dayFetchTimer.stop()
-    root.widget.cancelDayDetails()
+  onHoveredDateChanged: widget.clearDayError(hoveredDate !== "" ? hoveredDate : widget.todayKey)
+  onWantedDateChanged: {
+    if (wantedDate !== "") dayFetchTimer.restart()
+    else dayFetchTimer.stop()
   }
+  Component.onCompleted: widget.clearDayError(widget.todayKey)
+  Component.onDestruction: dayFetchTimer.stop()
 
   Timer {
     id: dayFetchTimer
     repeat: false
-    onTriggered: {
-      if (root.describedDay && root.describedDay.count > 0 && !root.dayDetails)
-        root.widget.requestDayDetails(root.describedDay.date)
-    }
+    interval: root.hoveredDate !== "" ? 280 : 50
+    onTriggered: if (root.wantedDate !== "") root.widget.requestDayDetails(root.wantedDate)
   }
 
   function number(value) {
@@ -273,7 +273,7 @@ Item {
 
               Rectangle {
                 required property var modelData
-                readonly property bool isHovered: !!modelData && !!root.hoveredDay && modelData.date === root.hoveredDay.date
+                readonly property bool isHovered: !!modelData && root.hoveredDate === modelData.date
                 readonly property bool isTodayAtRisk: !!modelData && root.widget.streakAtRisk && modelData.date === root.widget.todayKey
                 width: root.cell
                 height: root.cell
@@ -291,12 +291,15 @@ Item {
         anchors.fill: grid
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton
-        cursorShape: root.hoveredDay && root.snapshot && root.snapshot.login !== ""
+        cursorShape: root.hoveredDate !== "" && root.snapshot && root.snapshot.login !== ""
           ? Qt.PointingHandCursor : Qt.ArrowCursor
         // The gap after a square counts as that square, so moving across the
         // grid doesn't flicker.
-        onPositionChanged: function(mouse) { root.hoveredDay = root.dayAt(mouse.x, mouse.y) }
-        onExited: root.hoveredDay = null
+        onPositionChanged: function(mouse) {
+          var day = root.dayAt(mouse.x, mouse.y)
+          root.hoveredDate = day ? day.date : ""
+        }
+        onExited: root.hoveredDate = ""
         onClicked: function(mouse) {
           var day = root.dayAt(mouse.x, mouse.y)
           if (day && root.snapshot && root.snapshot.login !== "") {
@@ -446,10 +449,19 @@ Item {
 
         Label {
           anchors.verticalCenter: parent.verticalCenter
-          visible: root.dayIsLoading || root.dayHasError
+          visible: root.dayIsLoading || root.dayHasError || root.dayIsEmpty
           color: root.dim
           font.pixelSize: Style.font.caption
-          text: root.dayIsLoading ? strings.t("day.loading") : strings.t("day.error")
+          text: root.dayIsLoading ? strings.t("day.loading")
+            : root.dayHasError ? strings.t("day.error")
+            : strings.t("day.empty")
+
+          MouseArea {
+            anchors.fill: parent
+            enabled: root.dayHasError
+            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onClicked: if (root.describedDay && root.describedDay.count > 0) root.widget.requestDayDetails(root.describedDay.date)
+          }
         }
       }
     }

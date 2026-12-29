@@ -25,12 +25,16 @@ Item {
 
   // In-memory cache of per-day repository activity, populated lazily when the
   // user inspects a day in the card. Never written to disk.
+  readonly property int maxDayCache: 400
+  readonly property int maxDayRequests: 3
   property var dayDetailsCache: ({})
   property var dayCacheOrder: []
-  property string loadingDayKey: ""
-  property string pendingDayKey: ""
-  property string dayErrorKey: ""
-  property bool dayCancelled: false
+  property int dayCacheEpoch: 0
+  property var activeDayProcs: ({})
+  property var pendingDayKeys: []
+  property var evictedDayKeys: ({})
+  property var loadingDayKeys: ({})
+  property var dayErrors: ({})
 
   property bool cacheRead: false
   property int failures: 0
@@ -76,32 +80,56 @@ Item {
     fetchProc.running = true
   }
 
+  function withKey(mapObj, key, present) {
+    var next = {}
+    for (var k in mapObj) if (k !== key) next[k] = mapObj[k]
+    if (present) next[key] = true
+    return next
+  }
+
+  function clearDayError(dateKey) {
+    if (dateKey && dayErrors[dateKey]) dayErrors = withKey(dayErrors, dateKey, false)
+  }
+
   function storeDayDetails(dateKey, details) {
     var next = {}
     for (var k in dayDetailsCache) next[k] = dayDetailsCache[k]
     var order = dayCacheOrder.filter(function(item) { return item !== dateKey })
     order.push(dateKey)
-    while (order.length > 64) delete next[order.shift()]
+    while (order.length > maxDayCache) delete next[order.shift()]
     next[dateKey] = details
     dayCacheOrder = order
     dayDetailsCache = next
   }
 
-  function clearDayDetails() {
-    dayDetailsCache = ({})
-    dayCacheOrder = []
-    dayErrorKey = ""
+  function stopDayProc(dateKey) {
+    var proc = activeDayProcs[dateKey]
+    if (!proc) return
+    delete activeDayProcs[dateKey]
+    loadingDayKeys = withKey(loadingDayKeys, dateKey, false)
+    proc.cancelled = true
+    proc.running = false
   }
 
-  function startPendingDayFetch() {
-    var key = pendingDayKey
-    pendingDayKey = ""
-    if (key === "" || !snapshot || dayDetailsCache[key]) return
-    var range = Model.dayRange(key)
-    if (!range) return
-    loadingDayKey = key
-    dayCancelled = false
-    if (dayErrorKey === key) dayErrorKey = ""
+  function clearDayDetails() {
+    dayCacheEpoch++
+    var procs = activeDayProcs
+    activeDayProcs = ({})
+    pendingDayKeys = []
+    evictedDayKeys = ({})
+    for (var k in procs) {
+      if (procs[k]) {
+        procs[k].cancelled = true
+        procs[k].running = false
+      }
+    }
+    loadingDayKeys = ({})
+    dayDetailsCache = ({})
+    dayCacheOrder = []
+    dayErrors = ({})
+  }
+
+  function startDayProc(dateKey, range) {
     var cmd = ["timeout", "--kill-after=5", "15", "gh", "api", "graphql", "--hostname", "github.com"]
     if (snapshot.viewerId && snapshot.login) {
       var sq = "author:" + snapshot.login + " is:private created:" + range.from + ".." + range.to
@@ -110,29 +138,66 @@ Item {
     } else {
       cmd.push("-f", "query=" + basicDayQuery, "-f", "from=" + range.from, "-f", "to=" + range.to)
     }
-    dayProc.command = cmd
-    dayProc.running = true
+    var proc = dayProcessComponent.createObject(root, {
+      epoch: dayCacheEpoch,
+      dateKey: dateKey,
+      range: range,
+      command: cmd
+    })
+    if (!proc) {
+      dayErrors = withKey(dayErrors, dateKey, true)
+      loadingDayKeys = withKey(loadingDayKeys, dateKey, false)
+      return
+    }
+    activeDayProcs[dateKey] = proc
+    loadingDayKeys = withKey(loadingDayKeys, dateKey, true)
+    if (dayErrors[dateKey]) dayErrors = withKey(dayErrors, dateKey, false)
+    proc.running = true
+  }
+
+  function drainPendingDayKeys() {
+    while (Object.keys(activeDayProcs).length < maxDayRequests && pendingDayKeys.length > 0) {
+      var nextKey = pendingDayKeys.shift()
+      var range = snapshot && !dayDetailsCache[nextKey] ? Model.dayRange(nextKey) : null
+      if (!range) loadingDayKeys = withKey(loadingDayKeys, nextKey, false)
+      else startDayProc(nextKey, range)
+    }
+    if (Object.keys(activeDayProcs).length === 0 && pendingDayKeys.length === 0) evictedDayKeys = ({})
   }
 
   function fetchDayDetails(dateKey) {
     if (!dateKey || !snapshot || dayDetailsCache[dateKey]) return
-    if (loadingDayKey === dateKey) return
-    pendingDayKey = dateKey
-    if (dayProc.running) {
-      dayCancelled = true
-      dayProc.running = false
+    if (activeDayProcs[dateKey]) {
+      var active = activeDayProcs[dateKey]
+      delete activeDayProcs[dateKey]
+      activeDayProcs[dateKey] = active
       return
     }
-    startPendingDayFetch()
+    var range = pendingDayKeys.indexOf(dateKey) === -1 ? Model.dayRange(dateKey) : null
+    if (!range) return
+
+    var activeKeys = Object.keys(activeDayProcs)
+    if (activeKeys.length >= maxDayRequests) {
+      var victim = ""
+      if (!evictedDayKeys[dateKey]) {
+        for (var i = 0; i < activeKeys.length; i++) {
+          if (!evictedDayKeys[activeKeys[i]]) { victim = activeKeys[i]; break }
+        }
+      }
+      if (victim !== "") {
+        evictedDayKeys[victim] = true
+        stopDayProc(victim)
+      } else {
+        pendingDayKeys.push(dateKey)
+        loadingDayKeys = withKey(loadingDayKeys, dateKey, true)
+        if (dayErrors[dateKey]) dayErrors = withKey(dayErrors, dateKey, false)
+        return
+      }
+    }
+    startDayProc(dateKey, range)
   }
 
-  function cancelDayFetch() {
-    pendingDayKey = ""
-    if (dayProc.running) {
-      dayCancelled = true
-      dayProc.running = false
-    }
-  }
+  Component.onDestruction: clearDayDetails()
 
   // Once a minute, which covers the interval, a retry, midnight, and waking
   // from sleep, where a timer set for the full wait would come late.
@@ -184,25 +249,65 @@ Item {
     }
   }
 
-  Process {
-    id: dayProc
-    environment: ({ GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" })
-    stdout: StdioCollector { id: dayOut; waitForEnd: true }
-    stderr: StdioCollector { id: dayErr; waitForEnd: true }
-    onExited: function(exitCode) {
-      var finishedKey = root.loadingDayKey
-      var cancelled = root.dayCancelled
-      root.loadingDayKey = ""
-      root.dayCancelled = false
-      var superseded = root.pendingDayKey !== ""
-      if (exitCode === 0 && finishedKey !== "" && !cancelled && !superseded) {
-        var parsed = Model.parseDayDetails(dayOut.text, root.snapshot ? root.snapshot.login : "")
-        if (parsed) root.storeDayDetails(finishedKey, parsed)
-        else root.dayErrorKey = finishedKey
-      } else if (!cancelled && !superseded && finishedKey !== "") {
-        root.dayErrorKey = finishedKey
+  // One Process per in-flight day fetch with an immutable epoch and a
+  // stdout+exit barrier, so concurrent days, refreshes, and multiple monitors
+  // can never drop or cross-contaminate a response.
+  Component {
+    id: dayProcessComponent
+
+    Process {
+      id: proc
+      required property int epoch
+      required property string dateKey
+      required property var range
+      property bool cancelled: false
+      property bool streamDone: false
+      property bool processExited: false
+      property string collectedStdout: ""
+      property int lastExitCode: 0
+      environment: ({ GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" })
+
+      function maybeFinish() {
+        if (!streamDone || !processExited) return
+        if (cancelled) {
+          proc.destroy()
+          return
+        }
+        var isCurrent = root.activeDayProcs[dateKey] === proc
+        if (isCurrent) {
+          delete root.activeDayProcs[dateKey]
+          delete root.evictedDayKeys[dateKey]
+        }
+        var parsed = collectedStdout !== ""
+          ? Model.parseDayDetails(collectedStdout, root.snapshot ? root.snapshot.login : "", range) : null
+        if (epoch === root.dayCacheEpoch && parsed && root.snapshot
+            && (lastExitCode === 0 || parsed.repos.length > 0 || parsed.otherPrivate > 0)) {
+          root.storeDayDetails(dateKey, parsed)
+          if (root.dayErrors[dateKey]) root.dayErrors = root.withKey(root.dayErrors, dateKey, false)
+        } else if (isCurrent && epoch === root.dayCacheEpoch) {
+          root.dayErrors = root.withKey(root.dayErrors, dateKey, true)
+        }
+        if (isCurrent) {
+          root.loadingDayKeys = root.withKey(root.loadingDayKeys, dateKey, false)
+          root.drainPendingDayKeys()
+        }
+        proc.destroy()
       }
-      if (root.pendingDayKey !== "") root.startPendingDayFetch()
+
+      stdout: StdioCollector {
+        waitForEnd: true
+        onStreamFinished: {
+          proc.collectedStdout = text
+          proc.streamDone = true
+          proc.maybeFinish()
+        }
+      }
+
+      onExited: function(exitCode) {
+        proc.lastExitCode = exitCode
+        proc.processExited = true
+        proc.maybeFinish()
+      }
     }
   }
 
