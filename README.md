@@ -8,11 +8,11 @@ on click.
 
 It uses your theme's accent color and changes with it.
 
-| Click  | What it does                                     |
-|--------|--------------------------------------------------|
-| Left   | Opens the full year, with your totals and streaks |
-| Middle | Refreshes now                                    |
-| Right  | Opens your GitHub profile                        |
+| Click  | What it does                                                |
+|--------|-------------------------------------------------------------|
+| Left   | Opens the full year, with totals, breakdown and streaks     |
+| Middle | Refreshes now (or use the refresh button inside the card)   |
+| Right  | Opens your GitHub profile (or click any day in the card)    |
 
 ## Install
 
@@ -53,8 +53,12 @@ omarchy-shell martcm.commit-graph refresh
 
 ## Good to know
 
-- **What counts:** the same as on your GitHub profile, so pull requests, issues
-  and reviews count along with commits. The shades are GitHub's too.
+- **What counts:** the same as on your GitHub profile, so pull requests, issues,
+  reviews and private activity count along with commits. The shades are GitHub's
+  too, and the card breaks the year's total down by type.
+- **Streak reminder:** if you have an active streak of two or more days and
+  haven't contributed yet today, today's square gets a subtle accent outline and
+  the tooltip reminds you.
 - **What it sends:** one request to GitHub's API at each refresh, made by `gh`
   with your own sign-in. The plugin never sees your token and contacts nothing
   else. Remove it from the bar and the requests stop.
