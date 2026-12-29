@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "id": "martcm.commit-graph",
+  "name": "Commit Graph",
+  "version": "1.0.0",
+  "author": "MarTCM",
+  "description": "Your GitHub contributions in the bar: the last two weeks at a glance, the full year on click",
+  "homepage": "https://github.com/MarTCM/omarchy-commit-graph-plugin",
+  "kinds": ["service", "bar-widget"],
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Commit Graph",
+    "description": "Your GitHub contributions, with the full year on click",
+    "category": "Info",
+    "allowMultiple": false,
+    "defaultSection": "centerEnd",
+    "defaults": {
+      "days": 14,
+      "showCount": true,
+      "refreshMinutes": 30
+    },
+    "schema": [
+      {
+        "key": "days",
+        "type": "integer",
+        "label": "Days shown in the bar",
+        "min": 3,
+        "max": 30,
+        "step": 1,
+        "defaultValue": 14
+      },
+      {
+        "key": "showCount",
+        "type": "boolean",
+        "label": "Show today's count",
+        "defaultValue": true
+      },
+      {
+        "key": "refreshMinutes",
+        "type": "integer",
+        "label": "Minutes between refreshes",
+        "min": 5,
+        "max": 1440,
+        "step": 5,
+        "defaultValue": 30
+      }
+    ]
+  }
+}
