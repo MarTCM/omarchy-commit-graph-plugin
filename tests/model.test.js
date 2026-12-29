@@ -273,6 +273,28 @@ test("rejects malformed day details and invalid day ranges", () => {
   const range = Model.dayRange("2026-12-29")
   assert.ok(range.from.startsWith("2026-12-29T00:00:00"))
   assert.ok(range.to.startsWith("2026-12-29T23:59:59"))
+  // Partial GraphQL response where search errored still keeps viewer repo data.
+  const partial = Model.parseDayDetails(JSON.stringify({
+    data: {
+      viewer: {
+        contributionsCollection: {
+          restrictedContributionsCount: 0,
+          commitContributionsByRepository: [
+            { repository: { nameWithOwner: "octocat/demo" }, contributions: { totalCount: 3 } }
+          ]
+        }
+      },
+      search: null
+    },
+    errors: [{ message: "search rate limit" }]
+  }), "octocat")
+  assert.deepEqual(partial, {
+    repos: [{
+      name: "octocat/demo", displayName: "demo",
+      commits: 3, pullRequests: 0, reviews: 0, issues: 0, created: false, total: 3
+    }],
+    otherPrivate: 0
+  })
 })
 
 test("recent days end today, with gaps filled in", () => {
